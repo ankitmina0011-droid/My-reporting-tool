@@ -1,4 +1,3 @@
-
 import os
 import logging
 from aiohttp import web
@@ -26,6 +25,7 @@ dp = Dispatcher(storage=MemoryStorage())
 class ReportForm(StatesGroup):
     username = State()
     reason = State()
+    count = State()
 
 
 def is_admin(message: Message):
@@ -39,9 +39,9 @@ async def start(message: Message):
         return
 
     await message.answer(
-        "Welcome Admin!\n\n"
-        "/report - Start report assistant\n"
-        "/cancel - Cancel process"
+        "Welcome, Admin!\n\n"
+        "/report - Start Report Assistant\n"
+        "/cancel - Cancel Process"
     )
 
 
@@ -53,7 +53,11 @@ async def report(message: Message, state: FSMContext):
 
     await state.clear()
     await state.set_state(ReportForm.username)
-    await message.answer("जिस Username की रिपोर्ट करनी है, वह भेजें:")
+
+    await message.answer(
+        "📋 Report Assistant Started!\n\n"
+        "Please enter the Telegram username:"
+    )
 
 
 @dp.message(ReportForm.username)
@@ -65,12 +69,18 @@ async def get_username(message: Message, state: FSMContext):
     username = (message.text or "").strip()
 
     if not username.startswith("@") or len(username) < 2:
-        await message.answer("सही Username भेजें। उदाहरण: @username")
+        await message.answer(
+            "❌ Invalid username!\n"
+            "Example: @username"
+        )
         return
 
     await state.update_data(username=username)
     await state.set_state(ReportForm.reason)
-    await message.answer("रिपोर्ट का वास्तविक Reason लिखें:")
+
+    await message.answer(
+        "📝 Please enter the genuine reason for this report:"
+    )
 
 
 @dp.message(ReportForm.reason)
@@ -82,19 +92,55 @@ async def get_reason(message: Message, state: FSMContext):
     reason = (message.text or "").strip()
 
     if not reason:
-        await message.answer("Reason खाली नहीं हो सकता।")
+        await message.answer("❌ Reason cannot be empty.")
+        return
+
+    await state.update_data(reason=reason)
+    await state.set_state(ReportForm.count)
+
+    await message.answer(
+        "🔢 How many report drafts do you want to prepare?"
+    )
+
+
+@dp.message(ReportForm.count)
+async def get_count(message: Message, state: FSMContext):
+    if not is_admin(message):
+        await state.clear()
+        return
+
+    try:
+        count = int((message.text or "").strip())
+        if not 1 <= count <= 100:
+            raise ValueError
+    except ValueError:
+        await message.answer(
+            "❌ Enter a valid number between 1 and 100."
+        )
         return
 
     data = await state.get_data()
 
+    username = data["username"]
+    reason = data["reason"]
+
     await message.answer(
-        "📩 REPORT DRAFT\n\n"
-        f"Username: {data['username']}\n"
-        f"Reason: {reason}\n\n"
-        "यह केवल रिपोर्ट ड्राफ्ट है। "
-        "Telegram के आधिकारिक रिपोर्टिंग विकल्प से "
-        "स्वयं रिपोर्ट सबमिट करें।"
+        "✅ Report Draft Created Successfully!\n\n"
+        f"👤 Username: {username}\n"
+        f"📝 Reason: {reason}\n"
+        f"🔢 Requested Drafts: {count}\n\n"
+        "⚠️ These are report drafts only. "
+        "No reports have been submitted automatically.\n\n"
+        "Please use Telegram's official reporting options "
+        "to submit a genuine report."
     )
+
+    for i in range(1, count + 1):
+        await message.answer(
+            f"📩 REPORT DRAFT #{i}\n\n"
+            f"Username: {username}\n"
+            f"Reason: {reason}"
+        )
 
     await state.clear()
 
@@ -106,17 +152,25 @@ async def cancel(message: Message, state: FSMContext):
         return
 
     await state.clear()
-    await message.answer("✅ प्रक्रिया रद्द कर दी गई।")
+    await message.answer("✅ Process cancelled successfully.")
 
 
 async def webhook_handler(request):
-    if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != WEBHOOK_SECRET:
+    if (
+        request.headers.get(
+            "X-Telegram-Bot-Api-Secret-Token"
+        ) != WEBHOOK_SECRET
+    ):
         raise web.HTTPForbidden()
 
     try:
         data = await request.json()
-        update = Update.model_validate(data, context={"bot": bot})
+        update = Update.model_validate(
+            data,
+            context={"bot": bot}
+        )
         await dp.feed_update(bot, update)
+
     except Exception:
         logging.exception("Webhook update failed")
 
@@ -141,6 +195,7 @@ async def on_shutdown(app):
 
 
 app = web.Application()
+
 app.router.add_get("/", health)
 app.router.add_post("/webhook", webhook_handler)
 
